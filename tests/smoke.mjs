@@ -45,9 +45,10 @@ let failed = 0;
 for (const name of fs.readdirSync(programs).sort()) {
 	const source = path.join(programs, name);
 	const driver = name.endsWith('.cpp') ? 'avr-g++' : 'avr-gcc';
-	for (const lto of [false, true]) {
-		const flags = ['-mmcu=atmega328p', '-Os', ...(lto ? ['-flto'] : [])];
-		const label = `${name}${lto ? ' -flto' : ''}`;
+	// -flto=2 asks for parallel LTRANS, which runs serially under WebAssembly.
+	for (const lto of [null, '-flto', '-flto=2']) {
+		const flags = ['-mmcu=atmega328p', '-Os', ...(lto ? [lto] : [])];
+		const label = `${name}${lto ? ` ${lto}` : ''}`;
 		const work = fs.mkdtempSync(path.join(os.tmpdir(), 'smoke-'));
 		try {
 			const native = buildNative(driver, flags, source, work);

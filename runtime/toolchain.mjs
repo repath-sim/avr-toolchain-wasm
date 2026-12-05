@@ -229,6 +229,10 @@ export function createToolchain({ tools, install, trace }) {
 		run(argv, { files = new Map(), dirs = [], cwd = '/work', env = {} } = {}) {
 			const tool = toolOf(argv[0]);
 			if (!tool || !tools[tool]) throw new Error(`no such tool: ${argv[0]}`);
+			// The installation is the same for every program of the command.
+			for (const path of files.keys()) {
+				if (installed.has(path)) throw new Error(`${path} is part of the installation; it cannot be replaced`);
+			}
 			const program = argv[0].includes('/') ? argv[0] : `${PREFIX}/bin/${argv[0]}`;
 			const result = start(tool, {
 				argv: [program, ...argv.slice(1)],

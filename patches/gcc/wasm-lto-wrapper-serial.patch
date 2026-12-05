@@ -1,0 +1,17 @@
+--- a/gcc/lto-wrapper.c
++++ b/gcc/lto-wrapper.c
+@@ -1094,6 +1094,14 @@
+       parallel = 0;
+     }
+ 
++#ifdef __EMSCRIPTEN__
++  /* Under WebAssembly the programs run one at a time and there is no make:
++     -flto=N and -flto=jobserver take the serial path, as plain -flto does.
++     The partitions, and so the output, are the same.  */
++  jobserver = 0;
++  parallel = 0;
++#endif
++
+   if (linker_output)
+     {
+       char *output_dir, *base, *name;
