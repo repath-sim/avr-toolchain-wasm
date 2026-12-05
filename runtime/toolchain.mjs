@@ -241,6 +241,7 @@ export function createToolchain({ tools, install, trace }) {
 					throw new Error(`${path} is not an absolute path without . or .. parts`);
 				}
 				if (installed.has(path)) throw new Error(`${path} is part of the installation; it cannot be replaced`);
+				if (/^\/(dev|proc)\//.test(path)) throw new Error(`${path} is in a system folder, which programs do not pass on`);
 			}
 			const program = argv[0].includes('/') ? argv[0] : `${PREFIX}/bin/${argv[0]}`;
 			const result = start(tool, {
