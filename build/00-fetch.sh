@@ -5,7 +5,11 @@ source "$(dirname "$0")/common.sh"
 fetch() {
   local url="$1" file
   file="$(basename "$url")"
-  [ -f "$DL/$file" ] || curl -fsSL --retry 3 -o "$DL/$file" "$url"
+  [ -f "$DL/$file" ] && return
+  # Through a temporary name, so an interrupted download is not taken for a
+  # finished one on the next run.
+  curl -fsSL --retry 3 -o "$DL/$file.part" "$url"
+  mv "$DL/$file.part" "$DL/$file"
 }
 
 step "Fetch"

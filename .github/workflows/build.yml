@@ -26,7 +26,8 @@ jobs:
       - name: Emscripten
         run: |
           source versions.env
-          git clone --depth 1 https://github.com/emscripten-core/emsdk.git work/emsdk
+          git clone https://github.com/emscripten-core/emsdk.git work/emsdk
+          git -C work/emsdk checkout --detach "$EMSDK_COMMIT"
           work/emsdk/emsdk install "$EMSDK_VERSION"
           work/emsdk/emsdk activate "$EMSDK_VERSION"
 
@@ -62,20 +63,27 @@ jobs:
       - name: Smoke test, the WebAssembly tools against the native ones
         run: node tests/smoke.mjs work/native dist/tools
 
+      # Kept on failure too, to diagnose it, but under another name: only
+      # "tools" passed the smoke test.
       - name: Keep the tools
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: tools
+          name: ${{ job.status == 'success' && 'tools' || 'tools-unverified' }}
           path: dist/tools
           if-no-files-found: ignore
           retention-days: 14
+
+      # As a tar, which keeps the executable bits that artifacts drop.
+      - name: Pack the native toolchain
+        if: failure() && hashFiles('work/native/**') != ''
+        run: tar -cf work/native.tar -C work native
 
       - name: Keep the native toolchain, to reproduce a failed smoke test
         if: failure()
         uses: actions/upload-artifact@v4
         with:
           name: native
-          path: work/native
+          path: work/native.tar
           if-no-files-found: ignore
           retention-days: 7
