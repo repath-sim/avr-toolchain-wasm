@@ -84,12 +84,17 @@ async function runWasm(name, args, files, collect) {
 	const instance = await (await tool(name))({
 		noInitialRun: true,
 		print: (text) => log.push(text),
-		printErr: (text) => log.push(text)
+		printErr: (text) => log.push(text),
+		// The driver tells cc1 where the toolchain is through the environment, not
+		// the command line, so -### leaves it out. The C environment is built
+		// while the module loads, so it has to be set before then.
+		preRun: [
+			(module) => {
+				module.ENV.GCC_EXEC_PREFIX = `${path.posix.join(nativePrefix, 'lib', 'gcc')}/`;
+			}
+		]
 	});
 	const { FS } = instance;
-	// The driver tells cc1 where the toolchain is through the environment, not
-	// the command line, so -### leaves it out.
-	instance.ENV.GCC_EXEC_PREFIX = `${path.posix.join(nativePrefix, 'lib', 'gcc')}/`;
 	const put = (file, data) => {
 		FS.mkdirTree(path.posix.dirname(file));
 		FS.writeFile(file, data);
