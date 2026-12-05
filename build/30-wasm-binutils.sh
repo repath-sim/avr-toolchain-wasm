@@ -15,10 +15,17 @@ emconfigure "$SRC/binutils/configure" --target=avr \
 emmake make -j"$JOBS" configure-host MAKEINFO=true
 emmake make -j"$JOBS" all-gas all-ld all-binutils MAKEINFO=true \
   LDFLAGS="$EMCC_TOOL_FLAGS"
+# objcopy calls some of its callbacks through pointers of another type, which
+# wasm traps on. Relink it with the casts emulated, and with function names so
+# a trap says where.
+rm -f binutils/objcopy binutils/objcopy.wasm
+emmake make -C binutils objcopy MAKEINFO=true \
+  LDFLAGS="$EMCC_TOOL_FLAGS -sEMULATE_FUNCTION_POINTER_CASTS=1 --profiling-funcs"
 
 mkdir -p "$DIST/tools"
+# The loader names the .wasm after the build's file name; point it at the new one.
 put() {
-  cp "$1" "$DIST/tools/$2.mjs"
+  sed "s/$(basename "$1")\.wasm/$2.wasm/g" "$1" > "$DIST/tools/$2.mjs"
   cp "$1.wasm" "$DIST/tools/$2.wasm"
 }
 put gas/as-new avr-as

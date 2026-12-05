@@ -20,11 +20,12 @@ const MCU = 'atmega328p';
 const programs = path.join(path.dirname(fileURLToPath(import.meta.url)), 'programs');
 
 // What the driver reads besides the program itself: headers, start-up code,
-// libraries and device specs. Copied into each tool's in-memory file system at
+// libraries, linker scripts and device specs. Copied into each tool's in-memory file system at
 // the same absolute paths, so the native command lines work unchanged.
 const mirrored = [
 	path.join(nativePrefix, 'avr', 'include'),
 	path.join(nativePrefix, 'avr', 'lib', 'avr5'),
+	path.join(nativePrefix, 'avr', 'lib', 'ldscripts'),
 	path.join(nativePrefix, 'lib', 'gcc', 'avr')
 ];
 
@@ -46,10 +47,12 @@ function nativeCommands(source, output) {
 		encoding: 'utf8'
 	});
 	if (run.status !== 0) throw new Error(`${driver} -### failed:\n${run.stderr}`);
-	return run.stderr
+	const commands = run.stderr
 		.split('\n')
 		.filter((line) => line.startsWith(' "'))
 		.map((line) => [...line.matchAll(/"((?:[^"\\]|\\.)*)"/g)].map((m) => m[1].replace(/\\(.)/g, '$1')));
+	if (commands.length === 0) throw new Error(`no commands in the output of ${driver} -###:\n${run.stderr}`);
+	return commands;
 }
 
 /** collect2 takes the linker's arguments, plus the LTO plugin's; ld wants only the first. */
@@ -114,6 +117,7 @@ async function buildWithWasm(source, work) {
 	for (const [program, ...args] of commands) {
 		const name = WASM_NAME[path.basename(program)];
 		if (!name) throw new Error(`unexpected step in the driver's plan: ${program}`);
+		console.log(`     ${name}`);
 		const produced = await runWasm(name, name === 'avr-ld' ? linkerArgs(args) : args, files, collect);
 		files = new Map([...files, ...produced]);
 	}
