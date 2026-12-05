@@ -79,10 +79,12 @@ async function tool(name) {
  * world it sees beyond the sysroot; whatever it writes under the paths in
  * `collect` comes back.
  */
-async function runWasm(name, args, files, collect) {
+async function runWasm(name, args, files, collect, program) {
 	const log = [];
 	const instance = await (await tool(name))({
 		noInitialRun: true,
+		// GCC finds its headers and libraries relative to its own path.
+		...(program && { thisProgram: program }),
 		print: (text) => log.push(text),
 		printErr: (text) => log.push(text)
 	});
@@ -120,7 +122,7 @@ async function buildWithWasm(source, work) {
 		const name = WASM_NAME[path.basename(program)];
 		if (!name) throw new Error(`unexpected step in the driver's plan: ${program}`);
 		console.log(`     ${name}`);
-		const produced = await runWasm(name, name === 'avr-ld' ? linkerArgs(args) : args, files, collect);
+		const produced = await runWasm(name, name === 'avr-ld' ? linkerArgs(args) : args, files, collect, program);
 		files = new Map([...files, ...produced]);
 	}
 	const hex = path.posix.join(work, 'wasm.hex');

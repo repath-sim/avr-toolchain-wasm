@@ -70,3 +70,12 @@ jobs:
           path: dist/tools
           if-no-files-found: ignore
           retention-days: 14
+
+      - name: Keep the native toolchain, to reproduce a failed smoke test
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: native
+          path: work/native
+          if-no-files-found: ignore
+          retention-days: 7
