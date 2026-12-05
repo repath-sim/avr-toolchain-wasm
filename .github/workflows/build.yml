@@ -1,0 +1,72 @@
+name: Build
+
+on:
+  push:
+    branches: ['**']
+    paths-ignore: ['**.md']
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: ubuntu-22.04
+    timeout-minutes: 300
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Build machine tools
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y build-essential texinfo bison flex m4 \
+            autoconf automake libtool unzip python3
+
+      - name: Emscripten
+        run: |
+          source versions.env
+          git clone --depth 1 https://github.com/emscripten-core/emsdk.git work/emsdk
+          work/emsdk/emsdk install "$EMSDK_VERSION"
+          work/emsdk/emsdk activate "$EMSDK_VERSION"
+
+      - name: Cache the source archives
+        uses: actions/cache@v4
+        with:
+          path: work/downloads
+          key: sources-${{ hashFiles('sources.sha256') }}
+
+      - name: Fetch, check and patch the sources
+        run: bash build/00-fetch.sh
+
+      - name: Native avr-gcc
+        run: bash build/10-native.sh
+
+      - name: avr-libc
+        run: bash build/20-avr-libc.sh
+
+      - name: binutils to WebAssembly
+        run: |
+          source work/emsdk/emsdk_env.sh
+          bash build/30-wasm-binutils.sh
+
+      - name: cc1 and cc1plus to WebAssembly
+        run: |
+          source work/emsdk/emsdk_env.sh
+          bash build/40-wasm-gcc.sh
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+
+      - name: Smoke test, the WebAssembly tools against the native ones
+        run: node tests/smoke.mjs work/native dist/tools
+
+      - name: Keep the tools
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: tools
+          path: dist/tools
+          if-no-files-found: ignore
+          retention-days: 14
