@@ -85,6 +85,7 @@ async function runWasm(name, args, files, collect) {
 		noInitialRun: true,
 		print: (text) => log.push(text),
 		printErr: (text) => log.push(text),
+		...(name === 'avr-ld' && { thisProgram: bin('avr-ld') }),
 		// The driver tells cc1 where the toolchain is through the environment, not
 		// the command line, so -### leaves it out. The C environment is built
 		// while the module loads, so it has to be set before then.
@@ -102,6 +103,9 @@ async function runWasm(name, args, files, collect) {
 	for (const [file, data] of sysroot) put(file, data);
 	for (const [file, data] of files) put(file, data);
 	for (const dir of collect) FS.mkdirTree(dir);
+	// ld finds its scripts relative to its own path, which it resolves with
+	// realpath: the file has to exist.
+	if (name === 'avr-ld') put(bin('avr-ld'), '');
 	const status = instance.callMain(args);
 	if (status !== 0 && status !== undefined) {
 		throw new Error(`${name} exited with ${status}:\n${log.join('\n')}`);
