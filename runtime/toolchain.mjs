@@ -33,6 +33,9 @@ export const PREFIX = '/usr/local';
 /** What Emscripten puts in the environment unless told otherwise. */
 const DEFAULT_ENV = ['USER', 'LOGNAME', 'PATH', 'PWD', 'HOME', 'LANG', '_'];
 
+/** Emscripten's errno for a read that would block: what an empty pipe answers. */
+const EAGAIN = 6;
+
 /** A status a program killed by a signal reports, as a shell would: 128 + SIGABRT. */
 const ABORTED = 134;
 
@@ -86,14 +89,15 @@ function filesOf(FS, installed) {
 function readFd(FS, fd) {
 	const chunks = [];
 	const stream = FS.getStream(fd);
-	if (!stream) return new Uint8Array(0);
+	if (!stream) throw new Error(`no file descriptor ${fd} to read a program's input from`);
 	const buffer = new Uint8Array(65536);
 	for (;;) {
 		let n;
 		try {
 			n = FS.read(stream, buffer, 0, buffer.length);
-		} catch {
-			break; // An empty pipe.
+		} catch (error) {
+			if (error?.errno === EAGAIN) break; // An empty pipe.
+			throw error;
 		}
 		if (!n) break;
 		chunks.push(buffer.slice(0, n));
@@ -104,7 +108,8 @@ function readFd(FS, fd) {
 function writeFd(FS, fd, bytes) {
 	if (!bytes.length) return;
 	const stream = FS.getStream(fd);
-	if (stream) FS.write(stream, bytes, 0, bytes.length);
+	if (!stream) throw new Error(`no file descriptor ${fd} to write a program's output to`);
+	FS.write(stream, bytes, 0, bytes.length);
 }
 
 function concat(chunks) {
