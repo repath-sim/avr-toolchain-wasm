@@ -1,6 +1,6 @@
 --- a/libiberty/pex-unix.c
 +++ b/libiberty/pex-unix.c
-@@ -392,7 +392,107 @@
+@@ -392,7 +392,108 @@
  
  extern char **environ;
  
@@ -18,7 +18,8 @@
 +
 +EM_JS (int, pex_wasm_spawn,
 +       (const char *executable, int search, char * const *argv,
-+	char * const *env, int in, int out, int errdes, int err_to_out),
++	char * const *env, int stdin_fd, int stdout_fd, int stderr_fd,
++	int stderr_to_stdout),
 +{
 +  const strings = (list) => {
 +    const out = [];
@@ -31,9 +32,9 @@
 +    search: !!search,
 +    argv: strings (argv),
 +    env: strings (env),
-+    stdin: in,
-+    stdout: out,
-+    stderr: err_to_out ? out : errdes
++    stdin: stdin_fd,
++    stdout: stdout_fd,
++    stderr: stderr_to_stdout ? stdout_fd : stderr_fd
 +  });
 +});
 +
