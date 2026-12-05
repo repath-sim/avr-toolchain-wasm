@@ -51,7 +51,7 @@ jobs:
           source work/emsdk/emsdk_env.sh
           bash build/30-wasm-binutils.sh
 
-      - name: cc1 and cc1plus to WebAssembly
+      - name: GCC to WebAssembly
         run: |
           source work/emsdk/emsdk_env.sh
           bash build/40-wasm-gcc.sh
@@ -63,8 +63,24 @@ jobs:
       - name: Smoke test, the WebAssembly tools against the native ones
         run: node tests/smoke.mjs work/native dist/tools
 
+      - name: Versions of the reference
+        run: grep -E '^[A-Z0-9_]+=' versions.env >> "$GITHUB_ENV"
+
+      - uses: arduino/setup-arduino-cli@v2
+        with:
+          version: ${{ env.ARDUINO_CLI_VERSION }}
+
+      - name: The Uno's core and the libraries
+        run: |
+          arduino-cli core update-index
+          arduino-cli core install "arduino:avr@$ARDUINO_AVR_VERSION"
+          arduino-cli lib install "Servo@$SERVO_VERSION" "LiquidCrystal I2C@$LIQUIDCRYSTAL_I2C_VERSION"
+
+      - name: Sketches, the WebAssembly toolchain against arduino-cli
+        run: node tests/arduino.mjs work/native dist/tools
+
       # Kept on failure too, to diagnose it, but under another name: only
-      # "tools" passed the smoke test.
+      # "tools" passed the tests.
       - name: Keep the tools
         if: always()
         uses: actions/upload-artifact@v4
