@@ -231,6 +231,10 @@ export function createToolchain({ tools, install, trace }) {
 			if (!tool || !tools[tool]) throw new Error(`no such tool: ${argv[0]}`);
 			// The installation is the same for every program of the command.
 			for (const path of files.keys()) {
+				// Only canonical paths, so that /usr/local/./x cannot pass for another file than /usr/local/x.
+				if (!path.startsWith('/') || path.split('/').slice(1).some((part) => part === '' || part === '.' || part === '..')) {
+					throw new Error(`${path} is not an absolute path without . or .. parts`);
+				}
 				if (installed.has(path)) throw new Error(`${path} is part of the installation; it cannot be replaced`);
 			}
 			const program = argv[0].includes('/') ? argv[0] : `${PREFIX}/bin/${argv[0]}`;
