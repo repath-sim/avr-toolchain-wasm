@@ -13,13 +13,10 @@ emconfigure "$SRC/binutils/configure" --target=avr \
   --disable-shared --enable-static MAKEINFO=true \
   CC_FOR_BUILD=gcc CXX_FOR_BUILD=g++ CFLAGS="-w -O2 -g0"
 emmake make -j"$JOBS" configure-host MAKEINFO=true
+# binutils calls some of its callbacks through pointers of another type, which
+# wasm traps on: link with the casts emulated, and with function names so a
+# trap says where.
 emmake make -j"$JOBS" all-gas all-ld all-binutils MAKEINFO=true \
-  LDFLAGS="$EMCC_TOOL_FLAGS"
-# objcopy calls some of its callbacks through pointers of another type, which
-# wasm traps on. Relink it with the casts emulated, and with function names so
-# a trap says where.
-rm -f binutils/objcopy binutils/objcopy.wasm
-emmake make -C binutils objcopy MAKEINFO=true \
   LDFLAGS="$EMCC_TOOL_FLAGS -sEMULATE_FUNCTION_POINTER_CASTS=1 --profiling-funcs"
 
 mkdir -p "$DIST/tools"

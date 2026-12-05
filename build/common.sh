@@ -20,7 +20,7 @@ export PATH="$NATIVE/bin:$PATH"
 # Each tool is an ES module that the page starts with callMain(), on an
 # in-memory file system the page fills before the call and reads after it.
 EMCC_TOOL_FLAGS="-O2 -sMODULARIZE=1 -sEXPORT_ES6=1 -sINVOKE_RUN=0 \
--sEXPORTED_RUNTIME_METHODS=FS,callMain -sALLOW_MEMORY_GROWTH=1 \
+-sEXPORTED_RUNTIME_METHODS=FS,ENV,callMain -sALLOW_MEMORY_GROWTH=1 \
 -sINITIAL_MEMORY=33554432 -sSTACK_SIZE=8388608 -sFORCE_FILESYSTEM=1 \
 -sENVIRONMENT=web,worker,node -sEXIT_RUNTIME=0"
 

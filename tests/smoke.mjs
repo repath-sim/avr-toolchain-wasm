@@ -79,16 +79,17 @@ async function tool(name) {
  * world it sees beyond the sysroot; whatever it writes under the paths in
  * `collect` comes back.
  */
-async function runWasm(name, args, files, collect, program) {
+async function runWasm(name, args, files, collect) {
 	const log = [];
 	const instance = await (await tool(name))({
 		noInitialRun: true,
-		// GCC finds its headers and libraries relative to its own path.
-		...(program && { thisProgram: program }),
 		print: (text) => log.push(text),
 		printErr: (text) => log.push(text)
 	});
 	const { FS } = instance;
+	// The driver tells cc1 where the toolchain is through the environment, not
+	// the command line, so -### leaves it out.
+	instance.ENV.GCC_EXEC_PREFIX = `${path.posix.join(nativePrefix, 'lib', 'gcc')}/`;
 	const put = (file, data) => {
 		FS.mkdirTree(path.posix.dirname(file));
 		FS.writeFile(file, data);
@@ -122,7 +123,7 @@ async function buildWithWasm(source, work) {
 		const name = WASM_NAME[path.basename(program)];
 		if (!name) throw new Error(`unexpected step in the driver's plan: ${program}`);
 		console.log(`     ${name}`);
-		const produced = await runWasm(name, name === 'avr-ld' ? linkerArgs(args) : args, files, collect, program);
+		const produced = await runWasm(name, name === 'avr-ld' ? linkerArgs(args) : args, files, collect);
 		files = new Map([...files, ...produced]);
 	}
 	const hex = path.posix.join(work, 'wasm.hex');
