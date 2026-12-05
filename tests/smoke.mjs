@@ -47,10 +47,12 @@ function nativeCommands(source, output) {
 		encoding: 'utf8'
 	});
 	if (run.status !== 0) throw new Error(`${driver} -### failed:\n${run.stderr}`);
+	// Each command is a line that starts with a space; the driver quotes only
+	// the arguments that need it, shell style.
 	const commands = run.stderr
 		.split('\n')
-		.filter((line) => line.startsWith(' "'))
-		.map((line) => [...line.matchAll(/"((?:[^"\\]|\\.)*)"/g)].map((m) => m[1].replace(/\\(.)/g, '$1')));
+		.filter((line) => line.startsWith(' ') && line.trim())
+		.map((line) => [...line.matchAll(/(?:"(?:[^"\\]|\\.)*"|[^\s"]+)+/g)].map((m) => m[0].replace(/"((?:[^"\\]|\\.)*)"/g, (_, inner) => inner.replace(/\\(.)/g, '$1'))));
 	if (commands.length === 0) throw new Error(`no commands in the output of ${driver} -###:\n${run.stderr}`);
 	return commands;
 }
