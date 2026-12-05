@@ -48,5 +48,9 @@ export async function nodeToolchain(nativePrefix, toolsDir) {
 			module: await WebAssembly.compile(fs.readFileSync(`${base}.wasm`))
 		};
 	}
-	return createToolchain({ tools, install: installFrom(nativePrefix) });
+	return createToolchain({
+		tools,
+		install: installFrom(nativePrefix),
+		trace: process.env.TOOLCHAIN_TRACE ? (line) => console.error(line) : undefined
+	});
 }

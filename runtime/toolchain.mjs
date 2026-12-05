@@ -117,8 +117,9 @@ function concat(chunks) {
  * @param {Iterable<[string, Uint8Array]>} options.install
  *   The installation under PREFIX: headers, libraries, linker scripts, device
  *   specs, and an empty file at the path of each program. Shared, never written.
+ * @param {(line: string) => void} [options.trace] Told each program a tool starts.
  */
-export function createToolchain({ tools, install }) {
+export function createToolchain({ tools, install, trace }) {
 	const installed = new Map(install);
 	const installDirs = [...new Set([...installed.keys()].flatMap(parentsOf))].sort();
 
@@ -155,7 +156,8 @@ export function createToolchain({ tools, install }) {
 
 		const { FS } = instance;
 		makeDirs(FS, installDirs);
-		for (const [path, data] of installed) FS.writeFile(path, data, { canOwn: true });
+		// Executable, as the drivers look programs up with access(X_OK).
+		for (const [path, data] of installed) FS.writeFile(path, data, { canOwn: true, mode: 0o755 });
 		makeDirs(FS, [...new Set([...files.keys(), `${cwd}/.`].flatMap(parentsOf))].sort());
 		for (const [path, data] of files) FS.writeFile(path, data.slice());
 		FS.chdir(cwd);
@@ -178,6 +180,7 @@ export function createToolchain({ tools, install }) {
 	/** libiberty's request to start a program, from inside `parent`. */
 	function spawn(parent, { executable, argv, env, stdin, stdout, stderr }) {
 		const tool = toolOf(executable);
+		trace?.(`spawn ${executable} -> ${tool ?? 'none'}: ${argv.join(' ')}`);
 		if (!tool || !tools[tool]) return -1;
 		const { FS } = parent;
 		const before = filesOf(FS, installed);
