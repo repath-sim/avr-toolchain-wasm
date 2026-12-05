@@ -43,8 +43,12 @@ mkdir -p "$DIST/tools"
 # Under the names they are installed with; the loader names the .wasm after
 # the build's file name, so it is pointed at the new one.
 put() {
-  sed "s/$1\.wasm/$2.wasm/g" "gcc/$1" > "$DIST/tools/$2.mjs"
-  cp "gcc/$1.wasm" "$DIST/tools/$2.wasm"
+  local built="$1"
+  # collect2 and lto-wrapper are linked as T<name> and then renamed, which
+  # leaves their .wasm under the first name.
+  [ -f "gcc/$built.wasm" ] || built="T$1"
+  sed "s/$built\.wasm/$2.wasm/g" "gcc/$1" > "$DIST/tools/$2.mjs"
+  cp "gcc/$built.wasm" "$DIST/tools/$2.wasm"
 }
 put xgcc avr-gcc
 put xg++ avr-g++

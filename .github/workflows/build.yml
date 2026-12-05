@@ -51,7 +51,7 @@ jobs:
           source work/emsdk/emsdk_env.sh
           bash build/30-wasm-binutils.sh
 
-      - name: cc1 and cc1plus to WebAssembly
+      - name: GCC to WebAssembly
         run: |
           source work/emsdk/emsdk_env.sh
           bash build/40-wasm-gcc.sh
