@@ -64,7 +64,7 @@ jobs:
         run: node tests/smoke.mjs work/native dist/tools
 
       - name: Versions of the reference
-        run: grep -E '^[A-Z_]+=' versions.env >> "$GITHUB_ENV"
+        run: grep -E '^[A-Z0-9_]+=' versions.env >> "$GITHUB_ENV"
 
       - uses: arduino/setup-arduino-cli@v2
         with:
