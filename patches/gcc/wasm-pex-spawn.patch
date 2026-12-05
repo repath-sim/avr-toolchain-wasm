@@ -1,0 +1,128 @@
+--- a/libiberty/pex-unix.c
++++ b/libiberty/pex-unix.c
+@@ -390,7 +390,107 @@
+ 
+ /* Execute a child.  */
+ 
+-#if defined(HAVE_SPAWNVE) && defined(HAVE_SPAWNVPE)
++#if defined (__EMSCRIPTEN__)
++/* WebAssembly has no processes. The page that runs the tool gives it
++   Module.spawn, which runs the child tool to completion on a copy of this
++   tool's files, copies back what the child wrote, and returns the child's
++   exit status, or -1 when it has no such tool.  The child is over before
++   this returns, so the parent only has to collect the status.  */
++
++#include <emscripten.h>
++
++EM_JS_DEPS (pex_wasm, "$UTF8ToString");
++
++EM_JS (int, pex_wasm_spawn,
++       (const char *executable, int search, char * const *argv,
++	char * const *env, int in, int out, int errdes, int err_to_out),
++{
++  const strings = (list) => {
++    const out = [];
++    for (let i = list >> 2; HEAPU32[i]; i++) out.push (UTF8ToString (HEAPU32[i]));
++    return out;
++  };
++  if (!Module.spawn) return -1;
++  return Module.spawn ({
++    executable: UTF8ToString (executable),
++    search: !!search,
++    argv: strings (argv),
++    env: strings (env),
++    stdin: in,
++    stdout: out,
++    stderr: err_to_out ? out : errdes
++  });
++});
++
++/* The status of each child, until pex_unix_wait collects it.  */
++struct pex_wasm_child
++{
++  pid_t pid;
++  int status;
++  struct pex_wasm_child *next;
++};
++static struct pex_wasm_child *pex_wasm_children;
++static pid_t pex_wasm_last_pid = 1000;
++
++static pid_t
++pex_unix_exec_child (struct pex_obj *obj ATTRIBUTE_UNUSED, int flags,
++		     const char *executable, char * const * argv,
++		     char * const * env, int in, int out, int errdes,
++		     int toclose ATTRIBUTE_UNUSED, const char **errmsg,
++		     int *err)
++{
++  struct pex_wasm_child *child;
++  int code;
++
++  code = pex_wasm_spawn (executable, (flags & PEX_SEARCH) != 0, argv,
++			 env ? env : environ, in, out, errdes,
++			 (flags & PEX_STDERR_TO_STDOUT) != 0);
++  if (code < 0)
++    {
++      *err = ENOENT;
++      *errmsg = "execv";
++      return (pid_t) -1;
++    }
++
++  /* The parent's ends of the child's streams, as the fork version
++     closes them.  */
++  if (in != STDIN_FILE_NO)
++    close (in);
++  if (out != STDOUT_FILE_NO)
++    close (out);
++  if (errdes != STDERR_FILE_NO)
++    close (errdes);
++
++  child = XNEW (struct pex_wasm_child);
++  child->pid = ++pex_wasm_last_pid;
++  /* As waitpid reports a normal exit, or a signal above 128.  */
++  child->status = code > 128 ? code - 128 : (code & 0xff) << 8;
++  child->next = pex_wasm_children;
++  pex_wasm_children = child;
++  return child->pid;
++}
++
++static int
++pex_wasm_wait (pid_t pid, int *status, struct pex_time *time)
++{
++  struct pex_wasm_child **p;
++
++  for (p = &pex_wasm_children; *p; p = &(*p)->next)
++    if ((*p)->pid == pid)
++      {
++	struct pex_wasm_child *child = *p;
++	*status = child->status;
++	*p = child->next;
++	free (child);
++	if (time != NULL)
++	  memset (time, 0, sizeof (struct pex_time));
++	return 0;
++      }
++  errno = ECHILD;
++  return -1;
++}
++
++#elif defined(HAVE_SPAWNVE) && defined(HAVE_SPAWNVPE)
+ /* Implementation of pex->exec_child using the Cygwin spawn operation.  */
+ 
+ /* Subroutine of pex_unix_exec_child.  Move OLD_FD to a new file descriptor
+@@ -729,6 +829,16 @@
+ 	       struct pex_time *time, int done, const char **errmsg,
+ 	       int *err)
+ {
++#ifdef __EMSCRIPTEN__
++  if (pex_wasm_wait (pid, status, time) < 0)
++    {
++      *err = errno;
++      *errmsg = "wait";
++      return -1;
++    }
++  return 0;
++#endif
++
+   /* If we are cleaning up when the caller didn't retrieve process
+      status for some reason, encourage the process to go away.  */
+   if (done)

@@ -17,12 +17,17 @@ mkdir -p "$DL" "$SRC" "$BLD" "$NATIVE" "$WASMLIBS" "$DIST"
 
 export PATH="$NATIVE/bin:$PATH"
 
-# Each tool is an ES module that the page starts with callMain(), on an
-# in-memory file system the page fills before the call and reads after it.
+# Each tool is an ES module that runtime/toolchain.mjs starts with callMain(),
+# once per run, on an in-memory file system. A tool can start another one
+# while it runs (avr-gcc runs cc1, ld runs lto-wrapper), so it has to be up
+# as soon as its factory returns: the factory is handed a compiled module
+# through instantiateWasm, and the Node branch, which awaits an import, is
+# left out. The runtime exits with the program, so atexit handlers run and
+# stdout is flushed.
 EMCC_TOOL_FLAGS="-O2 -sMODULARIZE=1 -sEXPORT_ES6=1 -sINVOKE_RUN=0 \
 -sEXPORTED_RUNTIME_METHODS=FS,ENV,callMain -sALLOW_MEMORY_GROWTH=1 \
 -sINITIAL_MEMORY=33554432 -sSTACK_SIZE=8388608 -sFORCE_FILESYSTEM=1 \
--sENVIRONMENT=web,worker,node -sEXIT_RUNTIME=0"
+-sENVIRONMENT=web,worker -sEXIT_RUNTIME=1"
 
 # Emscripten's libc declares psignal(), but configure's link test for it fails,
 # and libiberty then defines its own with a conflicting signature.

@@ -34,6 +34,8 @@ tar xf "$DL/avr-libc.tar.bz2"       # unpacks as libc/avr-libc/
 mv libc/avr-libc avr-libc && rmdir libc
 
 (cd "gcc-$GCC_VERSION" && patch -p1 < "$ROOT/patches/gcc/atmel-patches-gcc.7.3.0-arduino2.patch")
+# Only the WebAssembly build sees this one: it is all under __EMSCRIPTEN__.
+(cd "gcc-$GCC_VERSION" && patch -p1 < "$ROOT/patches/gcc/wasm-pex-spawn.patch")
 (cd binutils && for p in "$ROOT"/patches/binutils/*.patch; do patch -p1 < "$p"; done)
 (cd avr-libc && for p in "$ROOT"/patches/avr-libc/*.patch; do patch -p1 < "$p"; done)
 
