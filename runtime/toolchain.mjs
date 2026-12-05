@@ -57,23 +57,30 @@ function makeDirs(FS, dirs) {
 	}
 }
 
-/** Every regular file outside the installation, as path → bytes (views into the instance's memory file system). */
+/**
+ * Every regular file outside the installation, as path → bytes (views into
+ * the instance's memory file system), and every folder.
+ */
 function filesOf(FS, installed) {
 	const files = new Map();
+	const dirs = [];
 	const walk = (dir) => {
 		for (const entry of FS.readdir(dir)) {
 			if (entry === '.' || entry === '..') continue;
 			const path = dir === '/' ? `/${entry}` : `${dir}/${entry}`;
 			if (path === '/dev' || path === '/proc') continue;
 			const { node } = FS.lookupPath(path);
-			if (FS.isDir(node.mode)) walk(path);
+			if (FS.isDir(node.mode)) {
+				dirs.push(path);
+				walk(path);
+			}
 			else if (FS.isFile(node.mode) && !installed.has(path)) {
 				files.set(path, node.contents ? node.contents.subarray(0, node.usedBytes) : new Uint8Array(0));
 			}
 		}
 	};
 	walk('/');
-	return files;
+	return { files, dirs };
 }
 
 function readFd(FS, fd) {
@@ -127,7 +134,7 @@ export function createToolchain({ tools, install, trace }) {
 	 * Run one program to the end, on a fresh instance holding `files`.
 	 * @returns {{status: number, stdout: Uint8Array, stderr: Uint8Array, files: Map<string, Uint8Array>}}
 	 */
-	function start(tool, { argv, env, cwd, files, stdin }) {
+	function start(tool, { argv, env, cwd, files, dirs = [], stdin }) {
 		const { factory, module } = tools[tool];
 		const stdout = [];
 		const stderr = [];
@@ -158,7 +165,7 @@ export function createToolchain({ tools, install, trace }) {
 		makeDirs(FS, installDirs);
 		// Executable, as the drivers look programs up with access(X_OK).
 		for (const [path, data] of installed) FS.writeFile(path, data, { canOwn: true, mode: 0o755 });
-		makeDirs(FS, [...new Set([...files.keys(), `${cwd}/.`].flatMap(parentsOf))].sort());
+		makeDirs(FS, [...new Set([...files.keys(), ...dirs.map((dir) => `${dir}/.`), `${cwd}/.`].flatMap(parentsOf))].sort());
 		for (const [path, data] of files) FS.writeFile(path, data.slice());
 		FS.chdir(cwd);
 
@@ -173,7 +180,7 @@ export function createToolchain({ tools, install, trace }) {
 			status,
 			stdout: Uint8Array.from(stdout),
 			stderr: Uint8Array.from(stderr),
-			files: filesOf(FS, installed)
+			files: filesOf(FS, installed).files
 		};
 	}
 
@@ -183,12 +190,14 @@ export function createToolchain({ tools, install, trace }) {
 		trace?.(`spawn ${executable} -> ${tool ?? 'none'}: ${argv.join(' ')}`);
 		if (!tool || !tools[tool]) return -1;
 		const { FS } = parent;
-		const before = filesOf(FS, installed);
+		// Empty folders too: the child may write into one its parent made.
+		const { files: before, dirs } = filesOf(FS, installed);
 		const child = start(tool, {
 			argv,
 			env: Object.fromEntries(env.map((entry) => [entry.slice(0, entry.indexOf('=')), entry.slice(entry.indexOf('=') + 1)])),
 			cwd: FS.cwd(),
 			files: before,
+			dirs,
 			stdin: stdin === 0 ? new Uint8Array(0) : readFd(FS, stdin)
 		});
 		for (const [path, data] of child.files) {
@@ -210,12 +219,14 @@ export function createToolchain({ tools, install, trace }) {
 		 * @param {string[]} argv
 		 * @param {object} [options]
 		 * @param {Map<string, Uint8Array>} [options.files] Absolute path → contents, the files the command sees besides the installation.
+		 * @param {string[]} [options.dirs] Empty folders to make besides those of `files`, such as
+		 *   where the command writes: a build tool makes them before it runs the compiler.
 		 * @param {string} [options.cwd] The working directory.
 		 * @param {Record<string, string>} [options.env] Added to PATH, HOME and LANG.
 		 * @returns {{status: number, stdout: string, stderr: string, files: Map<string, Uint8Array>}}
 		 *   `files` is every file outside the installation when the command ended.
 		 */
-		run(argv, { files = new Map(), cwd = '/work', env = {} } = {}) {
+		run(argv, { files = new Map(), dirs = [], cwd = '/work', env = {} } = {}) {
 			const tool = toolOf(argv[0]);
 			if (!tool || !tools[tool]) throw new Error(`no such tool: ${argv[0]}`);
 			const program = argv[0].includes('/') ? argv[0] : `${PREFIX}/bin/${argv[0]}`;
@@ -224,6 +235,7 @@ export function createToolchain({ tools, install, trace }) {
 				env: { PATH: `${PREFIX}/bin`, HOME: '/home', LANG: 'C', ...env },
 				cwd,
 				files,
+				dirs,
 				stdin: new Uint8Array(0)
 			});
 			const text = new TextDecoder();

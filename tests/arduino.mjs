@@ -93,7 +93,10 @@ for (const name of fs.readdirSync(sketches).sort()) {
 		}
 		let files = inputs(commands, buildPath);
 		for (const argv of commands) {
-			const result = toolchain.run(argv, { files, cwd: buildPath });
+			// arduino-cli makes the output's folder before it runs the compiler.
+			const output = argv[argv.indexOf('-o') + 1];
+			const dirs = argv.includes('-o') ? [path.dirname(output)] : [];
+			const result = toolchain.run(argv, { files, dirs, cwd: buildPath });
 			if (result.status !== 0) {
 				throw new Error(`${argv.join(' ')} exited with ${result.status}:\n${result.stderr}`);
 			}
