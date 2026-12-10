@@ -35,16 +35,16 @@ const { buildSketch, ARDUINO_ROOT, LIBRARIES_ROOT } = await import(pathToFileURL
 const arduino = readTar(fs.readFileSync(path.join(releaseDir, 'arduino.tar')), ARDUINO_ROOT);
 const userLibraries = path.join(execFileSync('arduino-cli', ['config', 'get', 'directories.user'], { encoding: 'utf8' }).trim(), 'libraries');
 /**
- * The libraries arduino-cli installed that the release does not ship:
- * LiquidCrystal_I2C. Not Servo, which arduino-cli needs installed but the
- * build must take from arduino.tar, as a page does.
+ * The one library the sketches use that a release does not ship, as a page
+ * would pass its own. Servo is installed for arduino-cli too, but the build
+ * must take it from arduino.tar: ServoSweep fails if the release lacks it.
  */
+const EXTERNAL = ['LiquidCrystal_I2C'];
 const libraries = new Map();
-const shipped = new Set([...arduino.keys()].map((file) => file.split('/')[3]));
-if (fs.existsSync(userLibraries)) {
-	for (const file of filesUnder(userLibraries)) {
-		const relative = path.relative(userLibraries, file).split(path.sep).join('/');
-		if (!shipped.has(relative.split('/')[0])) libraries.set(`${LIBRARIES_ROOT}/${relative}`, fs.readFileSync(file));
+for (const name of EXTERNAL) {
+	const dir = path.join(userLibraries, name);
+	for (const file of filesUnder(dir)) {
+		libraries.set(`${LIBRARIES_ROOT}/${name}/${path.relative(dir, file).split(path.sep).join('/')}`, fs.readFileSync(file));
 	}
 }
 const cache = new Map();

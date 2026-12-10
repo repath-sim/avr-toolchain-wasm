@@ -64,7 +64,7 @@ function librariesIn(files, dir) {
 }
 
 /** The header a preprocessor run did not find, in GCC's words. */
-const MISSING = /fatal error: ([^\s:]+): No such file or directory/;
+const MISSING = /fatal error: ([^\n]+?): No such file or directory/;
 
 /**
  * The libraries a build needs, found the way arduino-cli finds them: each
