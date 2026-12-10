@@ -53,7 +53,9 @@ self.onmessage = async ({ data: { id, release, sketch } }) => {
 		const seconds = (performance.now() - started) / 1000;
 		self.postMessage(result.ok ? { id, ok: true, hex: result.hex, log: result.log, seconds } : { id, ok: false, log: result.log });
 	} catch (error) {
+		// Load again on the next message, from nothing: the core kept belongs to the release loaded before.
 		loading = undefined;
+		cache.clear();
 		self.postMessage({ id, ok: false, log: String(error?.stack ?? error) });
 	}
 };
