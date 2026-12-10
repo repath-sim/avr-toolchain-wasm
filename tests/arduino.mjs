@@ -1,29 +1,47 @@
 // Build each sketch in tests/sketches for the Uno with arduino-cli, which
-// uses Arduino's own avr-gcc, then run the same commands on the WebAssembly
-// toolchain: compile the core, the libraries and the sketch, archive the
-// core, link with LTO, convert to .hex. The two .hex files must be identical.
+// uses Arduino's own avr-gcc, and twice with a release of the WebAssembly
+// toolchain:
 //
-// arduino-cli does what comes before the compiler (it turns the .ino into
-// C++ and finds the libraries); the test takes its output as the input.
+// - replayed: arduino-cli's own commands, run on the WebAssembly tools
+//   (compile the core, the libraries and the sketch, archive the core, link
+//   with LTO, convert to .hex);
+// - built: runtime/arduino.mjs, from the sketch's C++ and the release's
+//   arduino.tar, as a page does it, the core kept between sketches.
 //
-// Usage: node tests/arduino.mjs <native prefix> <dir with the .mjs/.wasm tools>
-// with arduino-cli on the PATH and the arduino:avr core installed.
+// Each .hex must be identical to arduino-cli's. arduino-cli does what comes
+// before the compiler (it turns the .ino into C++); both take its output.
+//
+// Usage: node tests/arduino.mjs <release dir>
+// with arduino-cli on the PATH, the arduino:avr core and the libraries installed.
 
 import { execFileSync } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { fileURLToPath } from 'node:url';
+import { fileURLToPath, pathToFileURL } from 'node:url';
 import { PREFIX } from '../runtime/toolchain.mjs';
-import { nodeToolchain } from './node-toolchain.mjs';
+import { releaseToolchain } from './node-toolchain.mjs';
 
-const [nativePrefix, toolsDir] = process.argv.slice(2).map((p) => path.resolve(p));
-if (!nativePrefix || !toolsDir) {
-	console.error('usage: node tests/arduino.mjs <native prefix> <tools dir>');
+const [releaseDir] = process.argv.slice(2).map((p) => path.resolve(p));
+if (!releaseDir) {
+	console.error('usage: node tests/arduino.mjs <release dir>');
 	process.exit(2);
 }
 const sketches = path.join(path.dirname(fileURLToPath(import.meta.url)), 'sketches');
-const toolchain = await nodeToolchain(nativePrefix, toolsDir);
+const toolchain = await releaseToolchain(releaseDir);
+// The page's side, as the release ships it.
+const { readTar } = await import(pathToFileURL(path.join(releaseDir, 'runtime', 'tar.mjs')).href);
+const { buildSketch, ARDUINO_ROOT, LIBRARIES_ROOT } = await import(pathToFileURL(path.join(releaseDir, 'runtime', 'arduino.mjs')).href);
+const arduino = readTar(fs.readFileSync(path.join(releaseDir, 'arduino.tar')), ARDUINO_ROOT);
+const userLibraries = path.join(execFileSync('arduino-cli', ['config', 'get', 'directories.user'], { encoding: 'utf8' }).trim(), 'libraries');
+/** The libraries arduino-cli installed besides the core's: LiquidCrystal_I2C. */
+const libraries = new Map();
+if (fs.existsSync(userLibraries)) {
+	for (const file of filesUnder(userLibraries)) {
+		libraries.set(`${LIBRARIES_ROOT}/${path.relative(userLibraries, file).split(path.sep).join('/')}`, fs.readFileSync(file));
+	}
+}
+const cache = new Map();
 
 /** The programs of the build; the rest (ctags, avr-size) are not the compiler's. */
 const REPLAYED = new Set(['avr-gcc', 'avr-g++', 'avr-gcc-ar', 'avr-objcopy']);
@@ -107,11 +125,32 @@ for (const name of fs.readdirSync(sketches).sort()) {
 		const wasm = files.get(hexPath);
 		if (!wasm) throw new Error(`the WebAssembly build wrote no ${hexPath}`);
 		if (Buffer.compare(official, Buffer.from(wasm)) === 0) {
-			console.log(`ok   ${name}: ${commands.length} commands, ${official.length} bytes of .hex, identical`);
+			console.log(`ok   ${name}, replayed: ${commands.length} commands, ${official.length} bytes of .hex, identical`);
 		} else {
 			failed++;
-			fs.writeFileSync(path.join(buildPath, `${name}.wasm.hex`), wasm);
-			console.log(`FAIL ${name}: the WebAssembly build differs from arduino-cli's; both kept in ${buildPath}`);
+			fs.writeFileSync(path.join(buildPath, `${name}.replayed.hex`), wasm);
+			console.log(`FAIL ${name}, replayed: differs from arduino-cli's; both kept in ${buildPath}`);
+		}
+
+		const cached = cache.size > 0;
+		const started = Date.now();
+		const built = buildSketch(toolchain, {
+			sketch: fs.readFileSync(path.join(buildPath, 'sketch', `${name}.ino.cpp`), 'utf8'),
+			arduino,
+			libraries,
+			cache
+		});
+		const seconds = ((Date.now() - started) / 1000).toFixed(1);
+		if (!built.ok) {
+			failed++;
+			console.log(`FAIL ${name}, built: ${built.log}`);
+		} else if (Buffer.compare(official, Buffer.from(built.hex)) === 0) {
+			console.log(`ok   ${name}, built (${built.libraries.join(', ') || 'no libraries'}; core ${cached ? 'kept' : 'compiled'}; ${seconds} s): identical`);
+		} else {
+			failed++;
+			fs.writeFileSync(path.join(buildPath, `${name}.built.hex`), built.hex);
+			console.log(`FAIL ${name}, built: differs from arduino-cli's; both kept in ${buildPath}. arduino-cli ran:`);
+			console.log(log.split('\n').filter((line) => /avr-(gcc|g\+\+|gcc-ar)\b/.test(line) && !line.includes(' -E ')).join('\n'));
 		}
 	} catch (error) {
 		failed++;
