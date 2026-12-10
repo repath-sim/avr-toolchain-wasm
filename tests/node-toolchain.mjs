@@ -1,9 +1,10 @@
 // The WebAssembly toolchain under Node, installed from a native avr-gcc
-// install tree: what the tests run.
+// install tree or from a release: what the tests run.
 
 import fs from 'node:fs';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
+import { readTar } from '../runtime/tar.mjs';
 import { createToolchain, PREFIX, TOOLS } from '../runtime/toolchain.mjs';
 
 /** Parts of the install tree a build reads; the rest is for people (share/) or GCC plugins. */
@@ -39,6 +40,23 @@ export function installFrom(nativePrefix) {
 
 /** Load every tool in `toolsDir` and set the toolchain up on the native install tree. */
 export async function nodeToolchain(nativePrefix, toolsDir) {
+	return createToolchain({ tools: await loadTools(toolsDir), install: installFrom(nativePrefix), trace: tracer() });
+}
+
+/** The toolchain as a release ships it: its tools/ and install.tar, as a page would load them. */
+export async function releaseToolchain(releaseDir) {
+	return createToolchain({
+		tools: await loadTools(path.join(releaseDir, 'tools')),
+		install: readTar(fs.readFileSync(path.join(releaseDir, 'install.tar')), PREFIX),
+		trace: tracer()
+	});
+}
+
+function tracer() {
+	return process.env.TOOLCHAIN_TRACE ? (line) => console.error(line) : undefined;
+}
+
+async function loadTools(toolsDir) {
 	const tools = {};
 	for (const name of TOOLS) {
 		const base = path.join(toolsDir, name);
@@ -48,9 +66,5 @@ export async function nodeToolchain(nativePrefix, toolsDir) {
 			module: await WebAssembly.compile(fs.readFileSync(`${base}.wasm`))
 		};
 	}
-	return createToolchain({
-		tools,
-		install: installFrom(nativePrefix),
-		trace: process.env.TOOLCHAIN_TRACE ? (line) => console.error(line) : undefined
-	});
+	return tools;
 }

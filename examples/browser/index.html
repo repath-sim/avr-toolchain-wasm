@@ -1,0 +1,55 @@
+<!doctype html>
+<!--
+  Compiles a sketch for the Uno in the browser, from an unpacked release.
+  Serve this folder and the release over HTTP, from one origin, then open
+  index.html?release=<the release folder's URL>, by default ./release/.
+-->
+<html lang="en">
+	<head>
+		<meta charset="utf-8" />
+		<title>avr-toolchain-wasm</title>
+		<style>
+			body { font: 14px system-ui, sans-serif; margin: 2rem; max-width: 60rem; }
+			textarea, pre { width: 100%; font: 13px ui-monospace, monospace; box-sizing: border-box; }
+			pre { background: #f4f4f4; padding: 0.5rem; max-height: 20rem; overflow: auto; white-space: pre-wrap; }
+		</style>
+	</head>
+	<body>
+		<textarea id="sketch" rows="16" spellcheck="false">#include &lt;Arduino.h&gt;
+
+void setup() {
+  pinMode(LED_BUILTIN, OUTPUT);
+}
+
+void loop() {
+  digitalWrite(LED_BUILTIN, HIGH);
+  delay(1000);
+  digitalWrite(LED_BUILTIN, LOW);
+  delay(1000);
+}
+</textarea>
+		<p><button id="compile">Compile</button> <span id="status"></span></p>
+		<pre id="output"></pre>
+		<script type="module">
+			const release = new URL(new URLSearchParams(location.search).get('release') ?? './release/', location.href).href;
+			const worker = new Worker(new URL('./compile.worker.mjs', import.meta.url), { type: 'module' });
+			const status = document.getElementById('status');
+			const output = document.getElementById('output');
+			let id = 0;
+			document.getElementById('compile').onclick = () => {
+				const started = performance.now();
+				status.textContent = 'Compiling…';
+				worker.postMessage({ id: ++id, release, sketch: document.getElementById('sketch').value });
+				const request = id;
+				worker.onmessage = ({ data }) => {
+					if (data.id !== request) return; // A Compile clicked before this one.
+					const total = ((performance.now() - started) / 1000).toFixed(1);
+					status.textContent = data.ok
+						? `Compiled in ${data.seconds.toFixed(1)} s (${total} s with loading).`
+						: 'Failed.';
+					output.textContent = data.ok ? data.hex : data.log;
+				};
+			};
+		</script>
+	</body>
+</html>
