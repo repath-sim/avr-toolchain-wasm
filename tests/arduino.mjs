@@ -34,11 +34,17 @@ const { readTar } = await import(pathToFileURL(path.join(releaseDir, 'runtime', 
 const { buildSketch, ARDUINO_ROOT, LIBRARIES_ROOT } = await import(pathToFileURL(path.join(releaseDir, 'runtime', 'arduino.mjs')).href);
 const arduino = readTar(fs.readFileSync(path.join(releaseDir, 'arduino.tar')), ARDUINO_ROOT);
 const userLibraries = path.join(execFileSync('arduino-cli', ['config', 'get', 'directories.user'], { encoding: 'utf8' }).trim(), 'libraries');
-/** The libraries arduino-cli installed besides the core's: LiquidCrystal_I2C. */
+/**
+ * The libraries arduino-cli installed that the release does not ship:
+ * LiquidCrystal_I2C. Not Servo, which arduino-cli needs installed but the
+ * build must take from arduino.tar, as a page does.
+ */
 const libraries = new Map();
+const shipped = new Set([...arduino.keys()].map((file) => file.split('/')[3]));
 if (fs.existsSync(userLibraries)) {
 	for (const file of filesUnder(userLibraries)) {
-		libraries.set(`${LIBRARIES_ROOT}/${path.relative(userLibraries, file).split(path.sep).join('/')}`, fs.readFileSync(file));
+		const relative = path.relative(userLibraries, file).split(path.sep).join('/');
+		if (!shipped.has(relative.split('/')[0])) libraries.set(`${LIBRARIES_ROOT}/${relative}`, fs.readFileSync(file));
 	}
 }
 const cache = new Map();

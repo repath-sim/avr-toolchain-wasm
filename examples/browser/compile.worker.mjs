@@ -2,7 +2,8 @@
 // over HTTP. The tools run synchronously, nested in each other, which a
 // browser allows only off the main thread: hence the worker.
 //
-// Messages in:  { id, release, sketch }  release: the release folder's URL, ending in /;
+// Messages in:  { id, release, sketch }  release: the release folder's URL, ending in /,
+//                                        on the page's own origin;
 //                                        sketch: C++, Arduino.h included, prototypes added.
 // Messages out: { id, ok: true, hex, log, seconds } or { id, ok: false, log }
 
@@ -14,6 +15,8 @@ let buildSketch;
 const cache = new Map();
 
 async function load(release) {
+	// The release's runtime and tools run here with the page's rights: only the page's own origin.
+	if (new URL(release).origin !== self.location.origin) throw new Error(`${release} is not on this page's origin`);
 	const [{ createToolchain, PREFIX, TOOLS }, { readTar }, arduinoModule] = await Promise.all([
 		import(`${release}runtime/toolchain.mjs`),
 		import(`${release}runtime/tar.mjs`),

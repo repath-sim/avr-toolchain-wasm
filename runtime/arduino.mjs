@@ -17,6 +17,7 @@ export const ARDUINO_VERSION = '10607';
 export const ARDUINO_ROOT = '/arduino';
 export const LIBRARIES_ROOT = '/libraries';
 const BUILD = '/build';
+const SKETCH = `${BUILD}/sketch/sketch.ino.cpp`;
 
 const SOURCE = /\.(c|cpp|S)$/;
 
@@ -62,35 +63,41 @@ function librariesIn(files, dir) {
 	return libraries;
 }
 
-/** The headers a source names in #include lines, in order. */
-function includesOf(bytes) {
-	const source = new TextDecoder().decode(bytes).replace(/\/\*[\s\S]*?\*\/|\/\/[^\n]*/g, ' ');
-	return [...source.matchAll(/^[ \t]*#[ \t]*include[ \t]*[<"]([^>"\n]+)[>"]/gm)].map((match) => match[1]);
-}
+/** The header a preprocessor run did not find, in GCC's words. */
+const MISSING = /fatal error: ([^\s:]+): No such file or directory/;
 
 /**
- * The libraries a build needs, in the order arduino-cli finds them: through
- * the sketch's #include lines, then those of each library's sources, for a
- * header that is in none of the folders already searched.
+ * The libraries a build needs, found the way arduino-cli finds them: each
+ * source, the sketch's and then each library's, is run through the
+ * preprocessor with the folders found so far, for the board. A header it does
+ * not find names the library that has one by that name, which is added before
+ * the source is tried again. So an #include in an #if branch the board does
+ * not take selects nothing, and one in a header is followed.
  */
-function librariesFor(sketch, files, libraries, searched) {
+function findLibraries(toolchain, files, board, available, base) {
 	const used = [];
-	const queue = [sketch];
-	const found = (name, from) =>
-		files.has(`${from.slice(0, from.lastIndexOf('/'))}/${name}`) ||
-		searched.some((dir) => files.has(`${dir}/${name}`)) ||
-		used.some((library) => files.has(`${library.src}/${name}`));
+	const queue = [{ source: SKETCH, own: [] }];
 	while (queue.length > 0) {
-		const path = queue.shift();
-		for (const name of includesOf(files.get(path))) {
-			if (found(name, path)) continue;
-			const library = [...libraries.values()].find((candidate) => files.has(`${candidate.src}/${name}`));
-			if (!library) continue; // The toolchain's (avr/io.h, stdlib.h), or missing: the compiler says so.
+		const { source, own } = queue.shift();
+		for (;;) {
+			const includes = [...base, ...used.map((library) => library.src), ...own];
+			const result = toolchain.run(preprocessCommand(source, board, includes), { files, cwd: BUILD });
+			if (result.status === 0) break;
+			const missing = result.stderr.match(MISSING)?.[1];
+			const library = missing && available.find((candidate) => !used.includes(candidate) && files.has(`${candidate.src}/${missing}`));
+			if (!library) break; // In no library: compiling the source says what is wrong.
 			used.push(library);
-			queue.push(...library.sources);
+			queue.push(...library.sources.map((path) => ({ source: path, own: library.utility ? [library.utility] : [] })));
 		}
 	}
 	return used;
+}
+
+function preprocessCommand(source, board, includes) {
+	const [driver, ...rest] = compileCommand(source, '/dev/null', board, includes);
+	// As arduino-cli does: the compile's flags and defines, with -E for -c and no outputs besides.
+	const flags = rest.filter((arg) => !['-c', '-MMD', '-flto', '-fno-fat-lto-objects'].includes(arg));
+	return [driver, '-E', ...flags];
 }
 
 function compileCommand(source, object, board, includes) {
@@ -107,25 +114,23 @@ function compileCommand(source, object, board, includes) {
 }
 
 /**
- * The commands that build `files`' sketch, in order, with the file each
- * writes: what arduino-cli runs for it, less ctags and avr-size.
+ * The commands that build `files`' sketch, in order: what arduino-cli runs
+ * for it, less the preprocessor runs that find the libraries, ctags and avr-size.
  *
  * @param {Map<string, Uint8Array>} files The sketch at /build/sketch/sketch.ino.cpp,
  *   the arduino:avr core under /arduino (cores/arduino, variants/<variant>,
  *   libraries/<name>), and any other library under /libraries/<name>.
+ * @param {object[]} used
+ *   The libraries, from findLibraries.
  * @param {object} [options]
  * @param {typeof UNO} [options.board]
  * @param {boolean} [options.core] Whether to build core.a; false when
  *   /build/core/core.a is already in `files`, from an earlier build for the same board.
  */
-export function sketchCommands(files, { board = UNO, core = true } = {}) {
-	const sketch = `${BUILD}/sketch/sketch.ino.cpp`;
-	if (!files.has(sketch)) throw new Error(`no sketch at ${sketch}`);
+function sketchCommands(files, used, { board = UNO, core = true } = {}) {
+	const sketch = SKETCH;
 	const coreDir = `${ARDUINO_ROOT}/cores/arduino`;
 	const variantDir = `${ARDUINO_ROOT}/variants/${board.variant}`;
-	// Libraries of the same name: the user's own come first, as with arduino-cli's sketchbook.
-	const libraries = new Map([...librariesIn(files, `${ARDUINO_ROOT}/libraries`), ...librariesIn(files, LIBRARIES_ROOT)]);
-	const used = librariesFor(sketch, files, libraries, [coreDir, variantDir]);
 	const includes = [coreDir, variantDir, ...used.map((library) => library.src)];
 
 	const commands = [];
@@ -162,7 +167,7 @@ export function sketchCommands(files, { board = UNO, core = true } = {}) {
 		sketchObject, ...libraryObjects, archive, `-L${BUILD}`, '-lm'
 	]);
 	commands.push(['avr-objcopy', '-O', 'ihex', '-R', '.eeprom', elf, `${BUILD}/sketch.hex`]);
-	return { commands, libraries: used.map((library) => library.name) };
+	return commands;
 }
 
 /**
@@ -176,15 +181,24 @@ export function sketchCommands(files, { board = UNO, core = true } = {}) {
  * @param {typeof UNO} [options.board]
  * @param {Map<string, Uint8Array>} [options.cache] core.a by board and clock, kept
  *   between builds: the core is most of the work, and the same for every sketch.
+ *   It holds the core as `arduino` and `toolchain` built it: keep one cache per
+ *   release, and start a new one with another.
  * @returns {{ok: boolean, hex?: string, log: string, libraries: string[]}}
  *   `log` is what the tools printed; on failure, ending with the failed command.
  */
 export function buildSketch(toolchain, { sketch, arduino, libraries = new Map(), board = UNO, cache }) {
 	const key = `${board.mcu}:${board.fCpu}`;
 	const cached = cache?.get(key);
-	let files = new Map([...arduino, ...libraries, [`${BUILD}/sketch/sketch.ino.cpp`, new TextEncoder().encode(sketch)]]);
+	let files = new Map([...arduino, ...libraries, [SKETCH, new TextEncoder().encode(sketch)]]);
 	if (cached) files.set(`${BUILD}/core/core.a`, cached);
-	const { commands, libraries: used } = sketchCommands(files, { board, core: !cached });
+	// Libraries of the same name: the caller's own come first, as with arduino-cli's sketchbook.
+	const available = [
+		...new Map([...librariesIn(files, `${ARDUINO_ROOT}/libraries`), ...librariesIn(files, LIBRARIES_ROOT)]).values()
+	];
+	const base = [`${ARDUINO_ROOT}/cores/arduino`, `${ARDUINO_ROOT}/variants/${board.variant}`];
+	const found = findLibraries(toolchain, files, board, available, base);
+	const used = found.map((library) => library.name);
+	const commands = sketchCommands(files, found, { board, core: !cached });
 	let log = '';
 	for (const argv of commands) {
 		// The folder of what it writes, which arduino-cli makes before it runs a tool.
