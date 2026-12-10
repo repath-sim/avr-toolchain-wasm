@@ -188,7 +188,7 @@ function sketchCommands(files, used, { board = UNO, core = true } = {}) {
  */
 export function buildSketch(toolchain, { sketch, arduino, libraries = new Map(), board = UNO, cache }) {
 	// Everything about the board the core is compiled with.
-	const key = [board.mcu, board.fCpu, board.board, board.variant].join(":");
+	const key = [board.mcu, board.fCpu, board.board, board.variant].join(':');
 	const cached = cache?.get(key);
 	let files = new Map([...arduino, ...libraries, [SKETCH, new TextEncoder().encode(sketch)]]);
 	if (cached) files.set(`${BUILD}/core/core.a`, cached);
