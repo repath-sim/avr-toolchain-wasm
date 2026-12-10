@@ -179,7 +179,7 @@ function sketchCommands(files, used, { board = UNO, core = true } = {}) {
  * @param {Map<string, Uint8Array>} options.arduino The arduino:avr core, under /arduino.
  * @param {Map<string, Uint8Array>} [options.libraries] Other libraries, under /libraries/<name>.
  * @param {typeof UNO} [options.board]
- * @param {Map<string, Uint8Array>} [options.cache] core.a by board and clock, kept
+ * @param {Map<string, Uint8Array>} [options.cache] core.a by board (its MCU, clock, name and variant), kept
  *   between builds: the core is most of the work, and the same for every sketch.
  *   It holds the core as `arduino` and `toolchain` built it: keep one cache per
  *   release, and start a new one with another.
@@ -187,7 +187,8 @@ function sketchCommands(files, used, { board = UNO, core = true } = {}) {
  *   `log` is what the tools printed; on failure, ending with the failed command.
  */
 export function buildSketch(toolchain, { sketch, arduino, libraries = new Map(), board = UNO, cache }) {
-	const key = `${board.mcu}:${board.fCpu}`;
+	// Everything about the board the core is compiled with.
+	const key = [board.mcu, board.fCpu, board.board, board.variant].join(":");
 	const cached = cache?.get(key);
 	let files = new Map([...arduino, ...libraries, [SKETCH, new TextEncoder().encode(sketch)]]);
 	if (cached) files.set(`${BUILD}/core/core.a`, cached);
