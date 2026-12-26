@@ -1,12 +1,15 @@
-// Build each sketch in tests/sketches for the Uno with arduino-cli, which
-// uses Arduino's own avr-gcc, and twice with a release of the WebAssembly
-// toolchain:
+// Build the sketches in tests/sketches, for each board that lists them, with
+// arduino-cli, which uses Arduino's own avr-gcc, and twice with a release of the
+// WebAssembly toolchain:
 //
 // - replayed: arduino-cli's own commands, run on the WebAssembly tools
 //   (compile the core, the libraries and the sketch, archive the core, link
 //   with LTO, convert to .hex);
 // - built: runtime/arduino.mjs, from the sketch's C++ and the release's
 //   arduino.tar, as a page does it, the core kept between sketches.
+//
+// A board that needs more of the release than the Uno gets it here, so that the
+// Uno's sketches are built without it.
 //
 // Each .hex must be identical to arduino-cli's. arduino-cli does what comes
 // before the compiler (it turns the .ino into C++); both take its output.
@@ -15,6 +18,7 @@
 // with arduino-cli on the PATH, the arduino:avr core and the libraries installed.
 
 import { execFileSync } from 'node:child_process';
+import { createHash } from 'node:crypto';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -28,11 +32,35 @@ if (!releaseDir) {
 	process.exit(2);
 }
 const sketches = path.join(path.dirname(fileURLToPath(import.meta.url)), 'sketches');
-const toolchain = await releaseToolchain(releaseDir);
 // The page's side, as the release ships it.
 const { readTar } = await import(pathToFileURL(path.join(releaseDir, 'runtime', 'tar.mjs')).href);
-const { buildSketch, ARDUINO_ROOT, LIBRARIES_ROOT } = await import(pathToFileURL(path.join(releaseDir, 'runtime', 'arduino.mjs')).href);
-const arduino = readTar(fs.readFileSync(path.join(releaseDir, 'arduino.tar')), ARDUINO_ROOT);
+const runtime = await import(pathToFileURL(path.join(releaseDir, 'runtime', 'arduino.mjs')).href);
+const { buildSketch, ARDUINO_ROOT, LIBRARIES_ROOT } = runtime;
+/**
+ * Each board: its name in arduino-cli, the tars a release has for it besides
+ * install.tar and arduino.tar, the flash a sketch may use (boards.txt's
+ * upload.maximum_size), and its sketches.
+ */
+const BOARDS = [
+	{
+		fqbn: 'arduino:avr:uno',
+		board: runtime.UNO,
+		install: [],
+		arduino: [],
+		flash: 32256,
+		sketches: ['Blink', 'LcdCounter', 'SerialEcho', 'ServoSweep']
+	},
+	{
+		fqbn: 'arduino:avr:mega:cpu=atmega2560',
+		board: runtime.MEGA,
+		install: ['install-atmega2560.tar'],
+		arduino: ['arduino-atmega2560.tar'],
+		flash: 253952,
+		sketches: ['Blink', 'Buses', 'FarFlash', 'TwoSerials']
+	}
+];
+/** A sketch that must reach past this address, or it does not test what it is for. */
+const PAST = { FarFlash: 128 * 1024 };
 const userLibraries = path.join(execFileSync('arduino-cli', ['config', 'get', 'directories.user'], { encoding: 'utf8' }).trim(), 'libraries');
 /**
  * The one library the sketches use that a release does not ship, as a page
@@ -47,7 +75,6 @@ for (const name of EXTERNAL) {
 		libraries.set(`${LIBRARIES_ROOT}/${name}/${path.relative(dir, file).split(path.sep).join('/')}`, fs.readFileSync(file));
 	}
 }
-const cache = new Map();
 
 /** The programs of the build; the rest (ctags, avr-size) are not the compiler's. */
 const REPLAYED = new Set(['avr-gcc', 'avr-g++', 'avr-gcc-ar', 'avr-objcopy']);
@@ -101,14 +128,66 @@ function inputs(commands, buildPath) {
 	return new Map([...files].map((f) => [f, fs.readFileSync(f)]));
 }
 
+/** The bytes an Intel hex file holds and the address past the last; throws on a malformed one. */
+function measureHex(hex) {
+	const records = hex.toString().trim().split(/\r?\n/);
+	let base = 0;
+	let bytes = 0;
+	let end = 0;
+	for (const record of records) {
+		const data = Buffer.from(record.slice(1), 'hex');
+		const sum = data.reduce((total, byte) => (total + byte) & 0xff, 0);
+		if (record[0] !== ':' || data.length * 2 !== record.length - 1 || data.length !== data[0] + 5 || sum !== 0) {
+			throw new Error(`not an Intel hex record: ${record}`);
+		}
+		const type = data[3];
+		if (type === 2) base = data.readUInt16BE(4) * 16;
+		else if (type === 4) base = data.readUInt16BE(4) * 65536;
+		else if (type === 0) {
+			bytes += data[0];
+			end = Math.max(end, base + data.readUInt16BE(1) + data[0]);
+		}
+	}
+	if (records.at(-1) !== ':00000001FF') throw new Error('the hex file has no end record');
+	return { bytes, end };
+}
+
+/** Fails a program that is empty, too big for the board, or short of what its sketch is for. */
+function checkSize(name, hex, flash) {
+	const { bytes, end } = measureHex(hex);
+	if (bytes === 0 || bytes > flash) throw new Error(`${bytes} bytes of program, on a board with ${flash}`);
+	if (PAST[name] && end <= PAST[name]) throw new Error(`ends at ${end}, not past ${PAST[name]}`);
+	return `${bytes} bytes of program, sha256 ${createHash('sha256').update(hex).digest('hex').slice(0, 16)}`;
+}
+
+/** Functions above 128 KB are called through jumps the linker puts low in flash. */
+function checkTrampolines(toolchain, elf, files) {
+	const symbols = toolchain.run([`${PREFIX}/bin/avr-nm`, elf], { files }).stdout;
+	const address = (symbol) => parseInt(symbols.match(new RegExp(`^([0-9a-f]+) . ${symbol}$`, 'm'))?.[1] ?? '0', 16);
+	const size = address('__trampolines_end') - address('__trampolines_start');
+	if (size <= 0) throw new Error('no trampolines in the program');
+	return size;
+}
+
+const unlisted = fs.readdirSync(sketches).filter((name) => !BOARDS.some((board) => board.sketches.includes(name)));
+if (unlisted.length > 0) throw new Error(`no board builds ${unlisted.join(', ')}`);
+
 let failed = 0;
-for (const name of fs.readdirSync(sketches).sort()) {
+for (const { fqbn, board, install, arduino: more, flash, sketches: names } of BOARDS) {
+	const toolchain = await releaseToolchain(releaseDir, install);
+	const arduino = new Map(['arduino.tar', ...more].flatMap((tar) => [...readTar(fs.readFileSync(path.join(releaseDir, tar)), ARDUINO_ROOT)]));
+	const cache = new Map();
+	console.log(`${fqbn}:`);
+	for (const name of names) await check(name, { fqbn, board, flash, toolchain, arduino, cache });
+}
+
+async function check(name, { fqbn, board, flash, toolchain, arduino, cache }) {
 	const sketch = path.join(sketches, name);
 	const buildPath = fs.mkdtempSync(path.join(os.tmpdir(), `${name}-`));
 	try {
 		const log = execFileSync(
 			'arduino-cli',
-			['compile', '-b', 'arduino:avr:uno', '-v', '--clean', '--build-path', buildPath, sketch],
+			['compile', '-b', fqbn, '-v', '--clean', '--build-path', buildPath, sketch],
 			{ encoding: 'utf8', maxBuffer: 64 << 20 }
 		);
 		const commands = buildCommands(log);
@@ -130,8 +209,13 @@ for (const name of fs.readdirSync(sketches).sort()) {
 		const official = fs.readFileSync(hexPath);
 		const wasm = files.get(hexPath);
 		if (!wasm) throw new Error(`the WebAssembly build wrote no ${hexPath}`);
+		const size = checkSize(name, official, flash);
 		if (Buffer.compare(official, Buffer.from(wasm)) === 0) {
-			console.log(`ok   ${name}, replayed: ${commands.length} commands, ${official.length} bytes of .hex, identical`);
+			console.log(`ok   ${name}, replayed: ${commands.length} commands, ${size}, identical`);
+			if (PAST[name]) {
+				const bytes = checkTrampolines(toolchain, path.join(buildPath, `${name}.ino.elf`), files);
+				console.log(`ok   ${name}: ${bytes} bytes of trampolines, ends past ${PAST[name]}`);
+			}
 		} else {
 			failed++;
 			fs.writeFileSync(path.join(buildPath, `${name}.replayed.hex`), wasm);
@@ -144,6 +228,7 @@ for (const name of fs.readdirSync(sketches).sort()) {
 			sketch: fs.readFileSync(path.join(buildPath, 'sketch', `${name}.ino.cpp`), 'utf8'),
 			arduino,
 			libraries,
+			board,
 			cache
 		});
 		const seconds = ((Date.now() - started) / 1000).toFixed(1);
@@ -163,4 +248,5 @@ for (const name of fs.readdirSync(sketches).sort()) {
 		console.log(`FAIL ${name}: ${error.message}`);
 	}
 }
+
 process.exit(failed ? 1 : 0);

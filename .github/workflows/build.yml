@@ -78,7 +78,7 @@ jobs:
         with:
           version: ${{ env.ARDUINO_CLI_VERSION }}
 
-      - name: The Uno's core and the libraries
+      - name: The boards' core and the libraries
         run: |
           arduino-cli core update-index
           arduino-cli core install "arduino:avr@$ARDUINO_AVR_VERSION"
@@ -140,9 +140,9 @@ jobs:
         run: |
           version="${GITHUB_REF_NAME#v}"
           cat > notes.md <<EOF
-          The compiler of the Arduino IDE for the Uno as WebAssembly, tested to build the same .hex as arduino-cli.
+          The compiler of the Arduino IDE for the Uno and the Mega 2560 as WebAssembly, tested to build the same .hex as arduino-cli.
 
-          - \`avr-toolchain-wasm-$version.tar.gz\`: the tools, \`install.tar\`, \`arduino.tar\` and \`runtime/\`. See the README for loading it in a page.
+          - \`avr-toolchain-wasm-$version.tar.gz\`: the tools, \`install.tar\`, \`arduino.tar\`, \`install-atmega2560.tar\` and \`arduino-atmega2560.tar\` for the Mega 2560, and \`runtime/\`. See the README for loading it in a page.
           - \`avr-toolchain-wasm-$version-source.tar\`: the corresponding source: every archive the build fetched, and the build scripts and patches.
           - \`SHA256SUMS\`.
           EOF
