@@ -136,3 +136,8 @@ tar --format=ustar --sort=name --mtime=@0 --owner=0 --group=0 --numeric-owner -c
 
 (cd "$OUT" && sha256sum "$NAME.tar.gz" "$NAME-source.tar" > SHA256SUMS)
 ls -l "$OUT" "$PKG"
+
+# What a page downloads for each tar, from a server that compresses.
+for tar in "$PKG"/*.tar; do
+  echo "$(basename "$tar"): $(stat -c %s "$tar") bytes, $(gzip -9c "$tar" | wc -c) with gzip"
+done
