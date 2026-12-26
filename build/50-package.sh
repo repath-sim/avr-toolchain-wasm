@@ -1,11 +1,13 @@
 #!/usr/bin/env bash
-# The release: what a page needs to compile a sketch for the Uno, and the
-# source it was built from.
+# The release: what a page needs to compile a sketch for the Uno or the Mega
+# 2560, and the source it was built from.
 #
 #   dist/release/avr-toolchain-wasm-<version>/   (also as a .tar.gz)
 #     tools/          the programs, an .mjs and a .wasm each
 #     install.tar     what they read under /usr/local, for the ATmega328P
 #     arduino.tar     the arduino:avr core, its libraries, and Servo
+#     install-atmega2560.tar, arduino-atmega2560.tar
+#                     what the Mega needs on top of those two, fetched only for it
 #     runtime/        the JavaScript that runs them (toolchain.mjs, arduino.mjs, tar.mjs)
 #     NOTICE.md, LICENSE
 #   dist/release/avr-toolchain-wasm-<version>-source.tar
@@ -35,6 +37,17 @@ keep() {
   mkdir -p "$I/$(dirname "$1")"
   cp -L "$1" "$I/$1"
 }
+# A core's libraries, the chip's startup code and device library, and the
+# core's linker scripts.
+keep_chip() {
+  local arch="$1" mcu="$2" file
+  for file in libc.a libm.a libprintf_flt.a libprintf_min.a libscanf_flt.a libscanf_min.a \
+    "crt$mcu.o" "lib$mcu.a"; do
+    keep "avr/lib/$arch/$file"
+  done
+  for file in "avr/lib/ldscripts/$arch".*; do keep "$file"; done
+  find "$GCCLIB/$arch" -type f | while read -r file; do keep "$file"; done
+}
 # Programs: an empty file at each path, which is all the drivers look for. The
 # runtime starts the WebAssembly tool of the same name.
 for program in bin/* avr/bin/* "libexec/gcc/avr/$GCC_VERSION"/*; do
@@ -46,18 +59,25 @@ done
 find avr/include -type f ! -path 'avr/include/avr/io*.h' | while read -r file; do keep "$file"; done
 keep avr/include/avr/io.h
 keep avr/include/avr/iom328p.h
-# The avr5 libraries, and the ATmega328P's startup code and device library.
-for file in libc.a libm.a libprintf_flt.a libprintf_min.a libscanf_flt.a libscanf_min.a \
-  crtatmega328p.o libatmega328p.a; do
-  keep "avr/lib/avr5/$file"
-done
-for file in avr/lib/ldscripts/avr5.*; do keep "$file"; done
-# GCC's own headers and libraries, and the chip's specs.
-find "$GCCLIB/include" "$GCCLIB/include-fixed" "$GCCLIB/avr5" -type f | while read -r file; do keep "$file"; done
+keep_chip avr5 atmega328p
+# GCC's own headers.
+find "$GCCLIB/include" "$GCCLIB/include-fixed" -type f | while read -r file; do keep "$file"; done
 # The chip's specs, and its family's: lto-wrapper runs the driver again with -mmcu=avr5.
 keep "$GCCLIB/device-specs/specs-atmega328p"
 keep "$GCCLIB/device-specs/specs-avr5"
 pack "$PKG/install.tar" "$I"
+
+# Apart from install.tar, so that an Uno build does not download it. It is
+# unpacked over install.tar, and holds only what that one lacks.
+step "The installation, on top of that, for the ATmega2560"
+I="$STAGE/install-atmega2560"
+mkdir -p "$I"
+keep avr/include/avr/iom2560.h
+keep avr/include/avr/iomxx0_1.h # which iom2560.h includes
+keep_chip avr6 atmega2560
+keep "$GCCLIB/device-specs/specs-atmega2560"
+keep "$GCCLIB/device-specs/specs-avr6"
+pack "$PKG/install-atmega2560.tar" "$I"
 
 step "The Arduino core and libraries"
 A="$STAGE/arduino"
@@ -74,6 +94,11 @@ done
 cp /usr/share/common-licenses/LGPL-2.1 "$A/LICENSE.LGPL-2.1"
 pack "$PKG/arduino.tar" "$A"
 
+M="$STAGE/arduino-atmega2560"
+mkdir -p "$M/variants"
+cp -r "$CORE/variants/mega" "$M/variants/"
+pack "$PKG/arduino-atmega2560.tar" "$M"
+
 step "The tools and the runtime"
 cp -r "$DIST/tools" "$PKG/tools"
 mkdir -p "$PKG/runtime"
@@ -87,11 +112,11 @@ Built by https://github.com/repath-sim/avr-toolchain-wasm from the sources in
 
 | Component | Version | Licence | In |
 | --- | --- | --- | --- |
-| GCC, Arduino \`7.3.0-atmel3.6.1-arduino7\` | $GCC_VERSION, Atmel $ATMEL_TOOLCHAIN_VERSION | GPL-3.0-or-later; libgcc with the GCC Runtime Library Exception | tools/, install.tar |
+| GCC, Arduino \`7.3.0-atmel3.6.1-arduino7\` | $GCC_VERSION, Atmel $ATMEL_TOOLCHAIN_VERSION | GPL-3.0-or-later; libgcc with the GCC Runtime Library Exception | tools/, install*.tar |
 | GNU binutils, Atmel | 2.26, Atmel $ATMEL_TOOLCHAIN_VERSION | GPL-3.0-or-later | tools/ |
-| avr-libc, Atmel | 2.0.0, Atmel $ATMEL_TOOLCHAIN_VERSION | BSD-3-Clause | install.tar |
+| avr-libc, Atmel | 2.0.0, Atmel $ATMEL_TOOLCHAIN_VERSION | BSD-3-Clause | install*.tar |
 | GMP, MPFR, MPC | $GMP_VERSION, $MPFR_VERSION, $MPC_VERSION | LGPL-3.0-or-later | tools/ (linked in) |
-| Arduino AVR core (arduino:avr) | $ARDUINO_AVR_VERSION | LGPL-2.1-or-later | arduino.tar |
+| Arduino AVR core (arduino:avr) | $ARDUINO_AVR_VERSION | LGPL-2.1-or-later | arduino*.tar |
 | Servo | $SERVO_VERSION | LGPL-2.1-or-later | arduino.tar |
 | Build scripts, patches, runtime/ | $VERSION | GPL-3.0-or-later | runtime/, the source tar |
 

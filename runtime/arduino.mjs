@@ -10,6 +10,12 @@
 /** The Arduino Uno, from the arduino:avr core's boards.txt. */
 export const UNO = { mcu: 'atmega328p', fCpu: '16000000L', board: 'AVR_UNO', variant: 'standard' };
 
+/**
+ * The Arduino Mega 2560. Its build needs install-atmega2560.tar in the
+ * toolchain's installation and arduino-atmega2560.tar in the Arduino files.
+ */
+export const MEGA = { mcu: 'atmega2560', fCpu: '16000000L', board: 'AVR_MEGA2560', variant: 'mega' };
+
 /** What arduino-cli passes as -DARDUINO, its runtime.ide.version. */
 export const ARDUINO_VERSION = '10607';
 

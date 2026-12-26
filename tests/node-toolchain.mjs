@@ -43,11 +43,15 @@ export async function nodeToolchain(nativePrefix, toolsDir) {
 	return createToolchain({ tools: await loadTools(toolsDir), install: installFrom(nativePrefix), trace: tracer() });
 }
 
-/** The toolchain as a release ships it: its tools/ and install.tar, as a page would load them. */
-export async function releaseToolchain(releaseDir) {
+/**
+ * The toolchain as a release ships it: its tools/ and install.tar, as a page
+ * would load them, with the other tars of the installation a board needs.
+ */
+export async function releaseToolchain(releaseDir, extra = []) {
+	const install = ['install.tar', ...extra].flatMap((tar) => [...readTar(fs.readFileSync(path.join(releaseDir, tar)), PREFIX)]);
 	return createToolchain({
 		tools: await loadTools(path.join(releaseDir, 'tools')),
-		install: readTar(fs.readFileSync(path.join(releaseDir, 'install.tar')), PREFIX),
+		install: new Map(install),
 		trace: tracer()
 	});
 }
