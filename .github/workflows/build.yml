@@ -16,8 +16,15 @@ jobs:
   build:
     runs-on: ubuntu-22.04
     timeout-minutes: 300
+    outputs:
+      sums: ${{ steps.sums.outputs.sums }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+
+      - name: The tar reader
+        run: node --test tests/tar.mjs
 
       - name: Build machine tools
         run: |
@@ -34,7 +41,7 @@ jobs:
           work/emsdk/emsdk activate "$EMSDK_VERSION"
 
       - name: Cache the source archives
-        uses: actions/cache@v4
+        uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
         with:
           path: work/downloads
           key: sources-${{ hashFiles('sources.sha256') }}
@@ -58,7 +65,7 @@ jobs:
           source work/emsdk/emsdk_env.sh
           bash build/40-wasm-gcc.sh
 
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
         with:
           node-version: 22
 
@@ -68,13 +75,28 @@ jobs:
           bash build/50-package.sh
           echo "RELEASE_DIR=$(ls -d dist/release/avr-toolchain-wasm-*/)" >> "$GITHUB_ENV"
 
+      # Written down before the tests, which run other people's programs beside the
+      # release: the release job publishes these bytes and no others.
+      - name: Sums of the release
+        id: sums
+        run: |
+          (cd dist/release && sha256sum -c SHA256SUMS)
+          {
+            echo 'sums<<END_OF_SUMS'
+            (cd dist/release && sha256sum SHA256SUMS && cat SHA256SUMS)
+            echo END_OF_SUMS
+          } >> "$GITHUB_OUTPUT"
+
       - name: Smoke test, the WebAssembly tools against the native ones
         run: node tests/smoke.mjs work/native dist/tools
 
       - name: Versions of the reference
         run: grep -E '^[A-Z0-9_]+=' versions.env >> "$GITHUB_ENV"
 
-      - uses: arduino/setup-arduino-cli@v2
+      - name: Sketches made to give the compiler trouble
+        run: node tests/limits.mjs "$RELEASE_DIR"
+
+      - uses: arduino/setup-arduino-cli@81d310742121c928ea9c8bbd407b4217b432ae02 # v2.0.0
         with:
           version: ${{ env.ARDUINO_CLI_VERSION }}
 
@@ -88,7 +110,7 @@ jobs:
         run: node tests/arduino.mjs "$RELEASE_DIR"
 
       - name: Keep the release
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: release
           path: |
@@ -101,7 +123,7 @@ jobs:
       # "tools" passed the tests.
       - name: Keep the tools
         if: always()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: ${{ job.status == 'success' && 'tools' || 'tools-unverified' }}
           path: dist/tools
@@ -115,7 +137,7 @@ jobs:
 
       - name: Keep the native toolchain, to reproduce a failed smoke test
         if: failure()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: native
           path: work/native.tar
@@ -129,10 +151,17 @@ jobs:
     permissions:
       contents: write
     steps:
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
         with:
           name: release
           path: release
+
+      - name: Check that these are the files the build packaged
+        env:
+          SUMS: ${{ needs.build.outputs.sums }}
+        run: |
+          [ "$(find release -type f | wc -l)" = "$(wc -l <<< "$SUMS")" ]
+          cd release && sha256sum -c --strict <<< "$SUMS"
 
       - name: Publish the release, with its source
         env:
