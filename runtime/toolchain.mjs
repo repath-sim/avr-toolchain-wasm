@@ -39,6 +39,12 @@ const EAGAIN = 6;
 /** A status a program killed by a signal reports, as a shell would: 128 + SIGABRT. */
 const ABORTED = 134;
 
+/**
+ * How much of a program's stderr is kept, in bytes. A sketch of one line that
+ * includes itself makes GCC print megabytes, which no page can show.
+ */
+export const MAX_STDERR = 256 * 1024;
+
 function toolOf(program) {
 	const name = program.split('/').pop().replace(/\.exe$/, '');
 	return TOOL_OF[name];
@@ -143,6 +149,7 @@ export function createToolchain({ tools, install, trace }) {
 		const { factory, module } = tools[tool];
 		const stdout = [];
 		const stderr = [];
+		let cut = false;
 		let input = 0;
 		const instance = {
 			noInitialRun: true,
@@ -154,7 +161,10 @@ export function createToolchain({ tools, install, trace }) {
 			},
 			stdin: () => (input < stdin.length ? stdin[input++] : null),
 			stdout: (byte) => stdout.push(byte),
-			stderr: (byte) => stderr.push(byte),
+			stderr: (byte) => {
+				if (stderr.length < MAX_STDERR) stderr.push(byte);
+				else cut = true;
+			},
 			preRun: [
 				(m) => {
 					for (const name of DEFAULT_ENV) m.ENV[name] = undefined;
@@ -179,8 +189,10 @@ export function createToolchain({ tools, install, trace }) {
 			status = instance.callMain(argv.slice(1)) ?? 0;
 		} catch (error) {
 			status = ABORTED;
+			if (cut) stderr.push(10);
 			stderr.push(...new TextEncoder().encode(`${tool}: ${error?.stack ?? error}\n`));
 		}
+		if (cut) stderr.push(...new TextEncoder().encode('\n[The rest of the messages is left out.]\n'));
 		return {
 			status,
 			stdout: Uint8Array.from(stdout),
@@ -229,6 +241,7 @@ export function createToolchain({ tools, install, trace }) {
 		 * @param {string} [options.cwd] The working directory.
 		 * @param {Record<string, string>} [options.env] Added to PATH, HOME and LANG.
 		 * @returns {{status: number, stdout: string, stderr: string, files: Map<string, Uint8Array>}}
+		 *   `stderr` is cut after MAX_STDERR bytes, and says so.
 		 *   `files` is every file outside the installation when the command ended.
 		 */
 		run(argv, { files = new Map(), dirs = [], cwd = '/work', env = {} } = {}) {
